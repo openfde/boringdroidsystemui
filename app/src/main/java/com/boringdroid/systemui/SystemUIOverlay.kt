@@ -65,6 +65,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.launch
+import android.net.EthernetManager;
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.lifecycle.MutableLiveData
+
 
 /**
  * FDE overlay plugin that replaces the AOSP status-bar content with the custom top bar.
@@ -118,6 +124,8 @@ class SystemUIOverlay : OverlayPlugin, SystemStateListener, TopBarNotificationWi
     private var displayConfigObserver: ContentObserver? = null
     private var displayConfigReceiver: BroadcastReceiver? = null
     private val displayConfigRunnable = Runnable { onDisplayConfigChanged() }
+    private var dnsInfo = MutableLiveData<String>()
+
 
     val CONNECTIVITY_ACTION =  "com.android.systemui.CONNECTIVITY_CHANGE"
 
@@ -477,11 +485,40 @@ class SystemUIOverlay : OverlayPlugin, SystemStateListener, TopBarNotificationWi
 //            Settings.System.getUriFor("dock_scale"),
 //            false, mDockContentObserver
 //        )
+       getDnsServers(systemUIContext!!)
 
-//        systemUIContext?.contentResolver?.registerContentObserver(
-//            Settings.System.getUriFor("NetState"),
-//            false,mNetStateContentObserver
-//        )
+       systemUIContext?.contentResolver?.registerContentObserver(
+           Settings.System.getUriFor("NetState"),
+           false,mNetStateContentObserver
+       )
+    }
+
+
+    fun getDnsServers(context: Context){
+         GlobalScope.launch(Dispatchers.IO) {
+            var dnsinfo: String? = null
+            val ethernetManager = context.getSystemService(EthernetManager::class.java)
+            if (ethernetManager == null) {
+                Log.w(TAG, "readDns: EthernetManager is unavailable")
+            }else{
+                val ifaces = ethernetManager.getInterfaceList()
+                if (ifaces.isEmpty()) {
+                    Log.w(TAG, "readDns: no ethernet interface available")
+                }else{
+                    for (iface in ifaces) {
+                        val dns = ethernetManager.getDnsServers(iface)
+                        if (dns != null && dns.isNotEmpty()) {
+                            dnsinfo = dns.joinToString(",")
+                        }
+                        Log.d(TAG, "readDns: interfaceName=$iface, dnsinfo=${dnsinfo}")
+                    }
+                }
+            }
+
+            withContext(Dispatchers.Main) {
+                dnsInfo.value = dnsinfo ;
+            }
+        }
     }
 
     private val mNetStateContentObserver: ContentObserver = object : ContentObserver(mHandler) {
@@ -490,7 +527,8 @@ class SystemUIOverlay : OverlayPlugin, SystemStateListener, TopBarNotificationWi
                 val netState: String = Settings.System.getString(
                     systemUIContext?.getContentResolver(),
                     "NetState")
-                topBarLayout?.netStatusLister(netState)
+                Log.d(TAG, "onChange NetState : $netState , dnsInfo.value "+dnsInfo.value) 
+                topBarLayout?.netStatusLister(netState,dnsInfo.value.orEmpty())
             }catch (e: Exception){
                 e.printStackTrace()
             }

@@ -380,7 +380,7 @@ object AppUtils {
         // 设备实测：WIFI_SETTINGS → Settings$WifiSettingsActivity（NetworkProviderSettings）
         SettingsLauncher.openFirst(
             mContext,
-            Intent(Settings.ACTION_WIFI_SETTINGS),
+            // Intent(Settings.ACTION_WIFI_SETTINGS),
             // 兜底：Settings$NetworkDashboardActivity（FDE 自制的网络面板）
             Intent(Settings.ACTION_WIRELESS_SETTINGS),
         )

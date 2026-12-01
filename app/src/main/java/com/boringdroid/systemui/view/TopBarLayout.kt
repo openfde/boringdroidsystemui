@@ -110,6 +110,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
     val SYSTEM_ALL_APP_ACTION = "system_all_app_action"
     val NET_RESTRICTED_CONNECTED = "60"
     val NETCONNECTED = "70"
+    val NETLIMIT = "99"
     var systemUIContext: Context ? = null
     var notificationListener : TopBarNotificationWindow.WindowListener? = null
     var accessibilityManager: AccessibilityManager? = null
@@ -439,12 +440,19 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
         }
     }
 
-    fun netStatusLister(netState : String){
+    fun netStatusLister(netState : String , dnsInfo:String){
         try {
             Log.d(TAG, "onChange() called with netState = $netState")
             wifiConnected = netState == NETCONNECTED || netState == NET_RESTRICTED_CONNECTED
             wifiBtn?.apply {
-                setImageResource(if (netState == NET_RESTRICTED_CONNECTED || netState == NETCONNECTED) R.drawable.icon_wifi else R.drawable.icon_wifi_un)
+                setImageResource(
+                    when {
+                        netState == NET_RESTRICTED_CONNECTED || netState == NETCONNECTED ->
+                            if (dnsInfo.isEmpty()) R.drawable.icon_wifi_limit
+                            else R.drawable.icon_wifi
+                        else -> R.drawable.icon_wifi_un
+                    }
+                )
             }
             controlWindow?.wifiStatusListen()
         } catch (e: Exception) {
@@ -457,9 +465,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
         val netStatus = Utils.isNetworkAvailable(getContext());
         Log.d(TAG, "wifiStatusListen() called with: netStatus = $netStatus")
         wifiConnected = netStatus
-        wifiBtn?.apply {
-            setImageResource(if (netStatus) R.drawable.icon_wifi else R.drawable.icon_wifi_un)
-        }
+        wifiBtn?.apply {setImageResource(if (netStatus) R.drawable.icon_wifi else R.drawable.icon_wifi_un) }
     }
 
     private fun makeVolumeWindow(imageView: ImageView?) {
