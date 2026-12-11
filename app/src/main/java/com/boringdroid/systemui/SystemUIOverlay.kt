@@ -67,9 +67,11 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.launch
 import android.net.EthernetManager;
+import android.openfde.Net
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.lifecycle.MutableLiveData
+import org.json.JSONObject
 
 
 /**
@@ -125,7 +127,8 @@ class SystemUIOverlay : OverlayPlugin, SystemStateListener, TopBarNotificationWi
     private var displayConfigReceiver: BroadcastReceiver? = null
     private val displayConfigRunnable = Runnable { onDisplayConfigChanged() }
     private var dnsInfo = MutableLiveData<String>()
-
+    val NETCONNECTED = "70"
+    val NET_RESTRICTED_CONNECTED = "60"
 
     val CONNECTIVITY_ACTION =  "com.android.systemui.CONNECTIVITY_CHANGE"
 
@@ -485,16 +488,21 @@ class SystemUIOverlay : OverlayPlugin, SystemStateListener, TopBarNotificationWi
 //            Settings.System.getUriFor("dock_scale"),
 //            false, mDockContentObserver
 //        )
-       getDnsServers(systemUIContext!!)
+       getDnsServers(systemUIContext!!,"")
 
        systemUIContext?.contentResolver?.registerContentObserver(
            Settings.System.getUriFor("NetState"),
            false,mNetStateContentObserver
        )
+
+       systemUIContext?.contentResolver?.registerContentObserver(
+           Settings.System.getUriFor("DnsAddress"),
+           false,mDnsAddressContentObserver
+       )
     }
 
 
-    fun getDnsServers(context: Context){
+    fun getDnsServers(context: Context,netState: String ) {
          GlobalScope.launch(Dispatchers.IO) {
             var dnsinfo: String? = null
             val ethernetManager = context.getSystemService(EthernetManager::class.java)
@@ -517,6 +525,9 @@ class SystemUIOverlay : OverlayPlugin, SystemStateListener, TopBarNotificationWi
 
             withContext(Dispatchers.Main) {
                 dnsInfo.value = dnsinfo ;
+                if(!netState.isNotEmpty()){
+                    topBarLayout?.netStatusLister(NETCONNECTED,dnsinfo.orEmpty())
+                }
             }
         }
     }
@@ -528,7 +539,26 @@ class SystemUIOverlay : OverlayPlugin, SystemStateListener, TopBarNotificationWi
                     systemUIContext?.getContentResolver(),
                     "NetState")
                 Log.d(TAG, "onChange NetState : $netState , dnsInfo.value "+dnsInfo.value) 
-                topBarLayout?.netStatusLister(netState,dnsInfo.value.orEmpty())
+
+                if(netState == NETCONNECTED || netState == NET_RESTRICTED_CONNECTED){
+                    getDnsServers(systemUIContext!!, netState)
+                }else{
+                    topBarLayout?.netStatusLister(netState,"")
+                }
+            }catch (e: Exception){
+                e.printStackTrace()
+            }
+        }
+    }
+
+    private val mDnsAddressContentObserver: ContentObserver = object : ContentObserver(mHandler) {
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+            try {
+                val DnsAddress: String = Settings.System.getString(
+                    systemUIContext?.getContentResolver(),
+                    "DnsAddress")
+                Log.d(TAG, "onChange DnsAddress : $DnsAddress , dnsInfo.value "+dnsInfo.value) 
+                getDnsServers(systemUIContext!!, NETCONNECTED)
             }catch (e: Exception){
                 e.printStackTrace()
             }
@@ -750,6 +780,21 @@ class SystemUIOverlay : OverlayPlugin, SystemStateListener, TopBarNotificationWi
 //        systemUIContext?.contentResolver?.unregisterContentObserver(mDockContentObserver)
         mHandler.removeCallbacksAndMessages(null)
         displayConfigObserver?.let {
+            try {
+                systemUIContext?.contentResolver?.unregisterContentObserver(it)
+            } catch (e: Exception) {
+                Log.w(TAG, "unregisterContentObserver failed: ${e.message}")
+            }
+        }
+        mNetStateContentObserver?.let {
+            try {
+                systemUIContext?.contentResolver?.unregisterContentObserver(it)
+            } catch (e: Exception) {
+                Log.w(TAG, "unregisterContentObserver failed: ${e.message}")
+            }
+        }
+
+        mDnsAddressContentObserver?.let {
             try {
                 systemUIContext?.contentResolver?.unregisterContentObserver(it)
             } catch (e: Exception) {
