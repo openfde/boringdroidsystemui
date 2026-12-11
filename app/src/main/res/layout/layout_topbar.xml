@@ -15,10 +15,11 @@
         android:layout_marginBottom="1dp"
         >
         <RelativeLayout
+            android:id="@+id/topbar_scrim"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:gravity="center_vertical"
-            android:background="#30FFFFFF"
+            android:background="@color/topbar_scrim_light"
             >
             <TextClock
                 android:layout_marginLeft="12dp"
@@ -157,9 +158,10 @@
                     android:layout_height="24dp"
                     android:contentDescription="@string/top_home">
                     <View
+                        android:id="@+id/topbar_divider"
                         android:layout_width="1dp"
                         android:layout_height="match_parent"
-                        android:background="#1a000000"/>
+                        android:background="@color/topbar_divider_on_light"/>
                 </LinearLayout>
 
 

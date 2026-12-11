@@ -33,7 +33,9 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationManagerCompat
+import com.android.systemui.plugins.DarkIconDispatcher
 import com.android.systemui.plugins.OverlayPlugin
+import com.android.systemui.plugins.annotations.DependsOn
 import com.android.systemui.plugins.annotations.Requires
 import com.boringdroid.systemui.data.SystemDataHolder
 import com.boringdroid.systemui.provider.AllAppsProvider
@@ -90,6 +92,7 @@ import androidx.lifecycle.MutableLiveData
  * </ul>
  */
 @Requires(target = OverlayPlugin::class, version = OverlayPlugin.VERSION)
+@DependsOn(target = DarkIconDispatcher::class)
 class SystemUIOverlay : OverlayPlugin, SystemStateListener, TopBarNotificationWindow.WindowListener,
     UninstallReceiver.AppUninstallListener {
     private var pluginContext: Context? = null
@@ -181,6 +184,7 @@ class SystemUIOverlay : OverlayPlugin, SystemStateListener, TopBarNotificationWi
         topBar.notificationListener = this
         topBar.systemUIContext = systemUIContext
         topBar.overviewProvider = overviewProvider
+        topBar.bindContrastPlugin(this)
         topBar.initState()
         topBar.registerAudioListener()
         topBar.controlWindow?.statusBar = statusBar as? ViewGroup
@@ -320,6 +324,7 @@ class SystemUIOverlay : OverlayPlugin, SystemStateListener, TopBarNotificationWi
 //        )
         // A status bar view can be recreated (configuration/display changes); detach the
         // previous copy before attaching it to the new root.
+        topBarLayout?.bindContrastPlugin(this)
         (topBarLayout?.parent as? ViewGroup)?.removeView(topBarLayout)
         status?.addView(topBarLayout)
         status?.setBackgroundColor(Color.TRANSPARENT)
@@ -713,6 +718,10 @@ class SystemUIOverlay : OverlayPlugin, SystemStateListener, TopBarNotificationWi
 
     override fun onDestroy() {
         Log.d(TAG, "onDestroy() status:$status")
+        topBarLayout?.releaseContrast()
+        for (i in 0 until secondaryTopBars.size()) {
+            secondaryTopBars.valueAt(i).releaseContrast()
+        }
         setNativeShadeExpandDisabled(false)
         // Plugin reconnects create a new OverlayPlugin instance; remove the views owned by this
         // instance so the previous top bar does not stay stacked on the status bar.

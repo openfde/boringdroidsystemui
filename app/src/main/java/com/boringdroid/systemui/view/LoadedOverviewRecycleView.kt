@@ -392,8 +392,8 @@ constructor(
         }
 
         fun createShortcut(app: AppData) {
-            com.boringdroid.systemui.Log.d(TAG, "createShortcut() called with: app = [${app.name}]")
-            val inte = Intent(ACTION_SHORT_CUT)
+            com.boringdroid.systemui.Log.d(TAG, "createShortcut() called with: app = [${app.name}]  packageName = [${app.packageName}]")
+            val inte = Intent("com.android.launcher3.action.ADD_SHORT_CUT")
             inte.putExtra("packageName", app.packageName!!)
             inte.putExtra("appName", app.name!!)
             inte.setPackage("com.android.launcher3")

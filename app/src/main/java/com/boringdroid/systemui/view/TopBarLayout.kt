@@ -4,19 +4,25 @@ import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_ACCESSIBI
 import android.app.ActivityManager
 import android.app.PendingIntent
 import android.app.RemoteAction
+import android.app.WallpaperColors
+import android.app.WallpaperManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Context.RECEIVER_EXPORTED
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.Drawable
 import android.graphics.Outline
 import android.graphics.Point
 import android.graphics.Rect
 import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.os.BatteryManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.service.notification.StatusBarNotification
 import android.util.AttributeSet
@@ -64,6 +70,9 @@ import com.boringdroid.systemui.receiver.XserverHelper
 import com.boringdroid.systemui.receiver.XserverHelper.SYSTEM_TRAY_REQUEST_DOCK
 import com.boringdroid.systemui.receiver.XserverHelper.SYSTEM_TRAY_UNDOCK
 import com.boringdroid.systemui.receiver.XserverHelper.SYSTEM_TRAY_UNDOCK_ALL
+import com.android.systemui.plugins.DarkIconDispatcher
+import com.android.systemui.plugins.Plugin
+import com.android.systemui.plugins.PluginDependency
 import com.boringdroid.systemui.utils.AppUtils
 import com.boringdroid.systemui.utils.AudioHelper
 import com.boringdroid.systemui.utils.DeviceUtils
@@ -72,6 +81,7 @@ import com.boringdroid.systemui.utils.DeviceUtils.URL_FDEMODE
 import com.boringdroid.systemui.utils.ExternalDisplayHelper
 import com.boringdroid.systemui.utils.ExternalDisplayStatus
 import com.boringdroid.systemui.utils.ScreenSizeUtils
+import com.boringdroid.systemui.utils.TopBarContrastIcons
 import com.boringdroid.systemui.utils.Utils
 import com.boringdroid.systemui.view.AbsTopPopWindow.WindowDismissListener
 import com.boringdroid.systemui.view.SingleNotificationWindow.Companion.SINGLE_NOTIFICATION_WINDOW_PADDING
@@ -98,6 +108,8 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
         private const val CLOCK_AUTO_SIZE_MIN_SP = 10
         private const val CLOCK_AUTO_SIZE_MAX_SP = 16
         private const val CLOCK_AUTO_SIZE_STEP_SP = 1
+        /** 和搜索、Wi-Fi 原图一样的近黑，用来盖掉音量图自带的 #545454。 */
+        private const val VOLUME_GLYPH_ON_DARK = 0xFF1A1A1A.toInt()
     }
 
     var aboutWindow: AboutWindow ?= null
@@ -130,6 +142,27 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
     private var systemTray: LinearLayout?= null
     private var notificationBtn: ImageView? = null
     private var dateBtn: TextClock? = null
+    private var topbarScrim: View? = null
+    private var topbarDivider: View? = null
+    private var contrastPlugin: Plugin? = null
+    private var darkDispatcher: DarkIconDispatcher? = null
+    private var darkReceiverRegistered = false
+    /** 还没收到 DarkIconDispatcher 时为 null，先用壁纸明暗。 */
+    private var trackedDarkIntensity: Float? = null
+    /** 顶栏是深色蒙层时，单色图标改成浅色；电池绿、通知红点保留。 */
+    private var lightGlyphs = false
+    private var iconColor = 0
+    private val statusIconRes = HashMap<ImageView, Int>()
+    private var wallpaperListener: WallpaperManager.OnColorsChangedListener? = null
+    private val darkReceiver = object : DarkIconDispatcher.DarkReceiver {
+        override fun onDarkChanged(areas: ArrayList<Rect>?, darkIntensity: Float, tint: Int) {
+            // tint 会被 isInArea 判成白色（视图宽度还是 0，或区域 top 不贴着屏幕顶）。
+            // darkIntensity 才是 LightBarController 的结果：1 表示背后是浅色。
+            Log.i(TAG, "onDarkChanged intensity=$darkIntensity tint=${Integer.toHexString(tint)} areas=${areas?.size}")
+            trackedDarkIntensity = darkIntensity
+            publishContrast()
+        }
+    }
     private var windowManager: WindowManager? = null
     private var activityManager: ActivityManager? = null
     private var notificationWindow:SingleNotificationWindow ? = null
@@ -157,7 +190,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
     private val externalDisplayPollRunnable = object : Runnable {
         override fun run() {
             refreshExternalDisplayStatus()
-            postDelayed(this, EXTERNAL_DISPLAY_POLL_INTERVAL_MS)
+//            postDelayed(this, EXTERNAL_DISPLAY_POLL_INTERVAL_MS)
         }
     }
 
@@ -287,6 +320,8 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
         // builds that do not emit the supported/unsupported events on hotplug.
         removeCallbacks(externalDisplayPollRunnable)
         postDelayed(externalDisplayPollRunnable, EXTERNAL_DISPLAY_POLL_INTERVAL_MS)
+        rememberStaticIcons()
+        publishContrast()
     }
 
     fun getFdeMode(){
@@ -414,13 +449,13 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
         val volume = VolumeProvider().getVolume()
         volumePercent = volume
         if (volume == 0) {
-            volumeBtn?.setImageResource(R.drawable.icon_volume_top_mute)
+            volumeBtn?.setStatusIcon(R.drawable.icon_volume_top_mute)
         } else if (volume < 100.div(3)) {
-            volumeBtn?.setImageResource(R.drawable.icon_volume_top_min)
+            volumeBtn?.setStatusIcon(R.drawable.icon_volume_top_min)
         } else if (volume < (100.div(3) * 2)) {
-            volumeBtn?.setImageResource(R.drawable.icon_volume_top_middle)
+            volumeBtn?.setStatusIcon(R.drawable.icon_volume_top_middle)
         } else {
-            volumeBtn?.setImageResource(R.drawable.icon_volume_top_max)
+            volumeBtn?.setStatusIcon(R.drawable.icon_volume_top_max)
         }
     }
 
@@ -701,7 +736,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
 
     private val touchListener = OnTouchListener { v, event ->
         if (event?.getAction() == MotionEvent.ACTION_DOWN) {
-            v?.setBackgroundResource(R.drawable.top_oval_click);
+            v?.setBackgroundResource(clickOvalRes())
         } else if (event?.getAction() == MotionEvent.ACTION_UP || event?.getAction() == MotionEvent.ACTION_CANCEL) {
             v?.background = null
         }
@@ -712,7 +747,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
         val what = event?.action
         when (what) {
             MotionEvent.ACTION_HOVER_ENTER -> {
-                v?.setBackgroundResource(R.drawable.top_oval_hover)
+                v?.setBackgroundResource(hoverOvalRes())
             }
             MotionEvent.ACTION_HOVER_EXIT -> {
                 v?.background = null
@@ -726,14 +761,14 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
         powerWindow?.fdeModeResult = fdeModeResult
         powerWindow?.showPopupWindow()
         Utils.setBackgroundBlurRadius(powerWindow?.getContentView()?.findViewById(R.id.root_blur), POWER_OUTLINE_SHADOW, POWER_OUTLINE_RADIUS)
-        powerBtn?.background  = context!!.resources.getDrawable(R.drawable.top_oval_click)
+        powerBtn?.background  = clickOval()
     }
 
     private fun controlBtnClick() {
         refreshExternalDisplayStatus()
         controlWindow?.showPopupWindow()
         Utils.setBackgroundBlurRadius(controlWindow?.getContentView()?.findViewById(R.id.root_blur), CONTROL_WINDOW_SHADOW, CONTROL_WINDOW_RADIUS)
-        controlBtn?.background  = context!!.resources.getDrawable(R.drawable.top_oval_click)
+        controlBtn?.background  = clickOval()
     }
 
     private fun displayStatusBtnClick() {
@@ -747,7 +782,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
         if(notifications?.size == 0){
             return
         }
-        notificationBtn?.background  = context!!.resources.getDrawable(R.drawable.top_oval_click)
+        notificationBtn?.background  = clickOval()
         notificationsWindow?.showPopupWindow()
         context.sendBroadcast(Intent(NOTIFI_AQUIRE_ACTION))
     }
@@ -760,12 +795,12 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
         imeSwitchWindow?.updateLayoutParams(WRAP_CONTENT, WRAP_CONTENT)
         imeSwitchWindow?.showPopupWindow()
         imeSwitchWindow?.setSelect(currentInputMethod)
-        imeBtn?.background = context!!.resources.getDrawable(R.drawable.top_oval_click)
+        imeBtn?.background = clickOval()
         Utils.setBackgroundBlurRadius(imeSwitchWindow?.getContentView()?.findViewById(R.id.root_blur), 30, 8f)
     }
 
     private fun searchBtnClick() {
-        searchBtn?.background  = context!!.resources.getDrawable(R.drawable.top_oval_click)
+        searchBtn?.background  = clickOval()
         globalSearchWindow?.showPopupWindow()
         launcherResumeFlag = true
 //        val runningTasks = activityManager?.getRunningTasks(MAX_RUNNING_TASKS)
@@ -781,7 +816,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
     private fun volumeBtnClick() {
         volumeWindow?.showPopupWindow()
 //        Utils.setBackgroundBlurRadius(volumeWindow?.getContentView()?.findViewById(R.id.root_blur), CONTROL_WINDOW_SHADOW, CONTROL_WINDOW_RADIUS)
-        volumeBtn?.background  = context!!.resources.getDrawable(R.drawable.top_oval_click)
+        volumeBtn?.background  = clickOval()
     }
 
     override fun onClick(v: View?) {
@@ -831,9 +866,9 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
         hasUnreadNotification = count > 0
 //        Log.d(TAG, "updateCount: $count")
         if(count > 0){
-            notificationBtn?.setImageResource(R.drawable.icon_notification_red)
+            notificationBtn?.setStatusIcon(R.drawable.icon_notification_red)
         } else {
-            notificationBtn?.setImageResource(R.drawable.icon_notification)
+            notificationBtn?.setStatusIcon(R.drawable.icon_notification)
         }
         val width = notificationsWindow?.getWidth()
         if (width != null) {
@@ -878,7 +913,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
             DISPLAY_WINDOW_SHADOW,
             DISPLAY_WINDOW_RADIUS
         )
-        highlight?.background = context!!.resources.getDrawable(R.drawable.top_oval_click)
+        highlight?.background = clickOval()
     }
 
     override fun onExternalDisplayEvent(event: Int) {
@@ -922,11 +957,8 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
         container.visibility = View.VISIBLE
         button.apply {
             visibility = View.VISIBLE
-            // Keep the monitor glyph the same dark color as the other status icons;
-            // the state is shown by the blue dot so it stays visible on blue wallpapers.
-            imageTintList = ColorStateList.valueOf(
-                ctx.getColor(R.color.external_display_connected_tint)
-            )
+            // 显示器图标跟其他状态图标一起反色；连接状态仍由蓝点表示。
+            setStatusIcon(R.drawable.ic_external_display)
             isClickable = true
             alpha = 1f
             tooltipText = tooltip
@@ -938,9 +970,9 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
 
     override fun onNotifyCount(count: Int) {
         if(count > 0){
-            notificationBtn?.setImageResource(R.drawable.icon_notification_red)
+            notificationBtn?.setStatusIcon(R.drawable.icon_notification_red)
         } else {
-            notificationBtn?.setImageResource(R.drawable.icon_notification)
+            notificationBtn?.setStatusIcon(R.drawable.icon_notification)
         }
     }
 
@@ -1192,12 +1224,12 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
                 }
             }
         }
-        batteryBtn?.setImageResource(iconRes)
+        batteryBtn?.setStatusIcon(iconRes)
 //        var p = 80.0f
         var tips: CharSequence = "%.0f%%".format(percentage)
                 if(plugged == 0 && status == BatteryManager.BATTERY_STATUS_UNKNOWN){
             tips = "AC"
-            batteryBtn?.setImageResource(R.drawable.icon_battery_chargeing_100)
+            batteryBtn?.setStatusIcon(R.drawable.icon_battery_chargeing_100)
         }
         batteryBtn?.tooltipText = tips
     }
@@ -1205,13 +1237,13 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
     override fun onVolumeChanged(streamType: Int, newVolume: Int) {
         if (streamType == AudioManager.STREAM_MUSIC) {
             if (newVolume == 0) {
-                volumeBtn?.setImageResource(R.drawable.icon_volume_top_mute)
+                volumeBtn?.setStatusIcon(R.drawable.icon_volume_top_mute)
             } else if (newVolume < 100.div(3)) {
-                volumeBtn?.setImageResource(R.drawable.icon_volume_top_min)
+                volumeBtn?.setStatusIcon(R.drawable.icon_volume_top_min)
             } else if (newVolume < (100.div(3) * 2)) {
-                volumeBtn?.setImageResource(R.drawable.icon_volume_top_middle)
+                volumeBtn?.setStatusIcon(R.drawable.icon_volume_top_middle)
             } else {
-                volumeBtn?.setImageResource(R.drawable.icon_volume_top_max)
+                volumeBtn?.setStatusIcon(R.drawable.icon_volume_top_max)
             }
         }
     }
@@ -1219,17 +1251,17 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
     override fun onMuteChanged(streamType: Int, isMuted: Boolean) {
         if (streamType == AudioManager.STREAM_MUSIC) {
             if (isMuted) {
-                volumeBtn?.setImageResource(R.drawable.icon_volume_top_mute)
+                volumeBtn?.setStatusIcon(R.drawable.icon_volume_top_mute)
             } else {
                 var volume = AudioHelper.getStreamVolume(AudioManager.STREAM_MUSIC)
                 if (volume == 0) {
-                    volumeBtn?.setImageResource(R.drawable.icon_volume_top_mute)
+                    volumeBtn?.setStatusIcon(R.drawable.icon_volume_top_mute)
                 } else if (volume < 100.div(3)) {
-                    volumeBtn?.setImageResource(R.drawable.icon_volume_top_min)
+                    volumeBtn?.setStatusIcon(R.drawable.icon_volume_top_min)
                 } else if (volume < (100.div(3) * 2)) {
-                    volumeBtn?.setImageResource(R.drawable.icon_volume_top_middle)
+                    volumeBtn?.setStatusIcon(R.drawable.icon_volume_top_middle)
                 } else {
-                    volumeBtn?.setImageResource(R.drawable.icon_volume_top_max)
+                    volumeBtn?.setStatusIcon(R.drawable.icon_volume_top_max)
                 }
             }
         }
@@ -1241,5 +1273,208 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
 
     fun unregisterAudioListener() {
         AudioHelper.unregisterListener(this)
+    }
+
+    /**
+     * 状态栏窗口盖在顶栏上面，截图最上面那一条是栏自己，不能拿来取样。
+     * 明暗用 SystemUI 已经算好的 [DarkIconDispatcher]：它看的是状态栏后面的窗口。
+     * systemTint 偏白表示背后偏暗，顶栏改成浅色、图标保持深色；反过来则深色栏配浅色图标。
+     */
+    fun bindContrastPlugin(plugin: Plugin) {
+        contrastPlugin = plugin
+        registerDarkReceiver()
+    }
+
+    fun releaseContrast() {
+        val dispatcher = darkDispatcher
+        darkDispatcher = null
+        darkReceiverRegistered = false
+        if (dispatcher != null) {
+            try {
+                dispatcher.removeDarkReceiver(darkReceiver)
+            } catch (t: Throwable) {
+                Log.w(TAG, "removeDarkReceiver failed: ${t.message}")
+            }
+        }
+        wallpaperListener?.let { listener ->
+            try {
+                WallpaperManager.getInstance(context).removeOnColorsChangedListener(listener)
+            } catch (t: Throwable) {
+                Log.w(TAG, "remove wallpaper listener failed: ${t.message}")
+            }
+        }
+        wallpaperListener = null
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        registerDarkReceiver()
+    }
+
+    override fun onDetachedFromWindow() {
+        // 顶栏会在状态栏重建时被摘下再挂上。这里不退订，避免漏掉随后的明暗变化。
+        super.onDetachedFromWindow()
+    }
+
+    private fun registerDarkReceiver() {
+        val plugin = contrastPlugin ?: return
+        if (darkReceiverRegistered) {
+            darkDispatcher?.applyDark(darkReceiver)
+            return
+        }
+        try {
+            val dispatcher = PluginDependency.get(plugin, DarkIconDispatcher::class.java)
+            dispatcher.addDarkReceiver(darkReceiver)
+            dispatcher.applyDark(darkReceiver)
+            darkDispatcher = dispatcher
+            darkReceiverRegistered = true
+            Log.i(TAG, "DarkIconDispatcher registered")
+        } catch (t: Throwable) {
+            Log.e(TAG, "DarkIconDispatcher unavailable, using wallpaper fallback", t)
+            publishContrast()
+        }
+        ensureWallpaperListener()
+    }
+
+    private fun ensureWallpaperListener() {
+        if (wallpaperListener != null) return
+        val listener = WallpaperManager.OnColorsChangedListener { _, _ ->
+            post { publishContrast() }
+        }
+        wallpaperListener = listener
+        try {
+            WallpaperManager.getInstance(context).addOnColorsChangedListener(
+                listener,
+                handler ?: Handler(Looper.getMainLooper()),
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "add wallpaper listener failed: ${t.message}")
+        }
+    }
+
+    /**
+     * 背后偏亮时用深色栏和浅色图标。优先用 DarkIconDispatcher 的 darkIntensity；
+     * 还没收到回调时，用壁纸顶部的实际亮度。
+     */
+    private fun publishContrast() {
+        val intensity = trackedDarkIntensity
+        val lightBackdrop = if (intensity != null) {
+            intensity >= 0.5f
+        } else {
+            wallpaperLooksLight()
+        }
+        Log.i(TAG, "publishContrast intensity=$intensity lightBackdrop=$lightBackdrop")
+        applyLightBackdrop(lightBackdrop)
+    }
+
+    private fun wallpaperLooksLight(): Boolean {
+        return try {
+            val manager = WallpaperManager.getInstance(context)
+            val colors = manager.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+            if (colors != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val hints = colors.colorHints
+                if (hints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0) return true
+                if (hints and WallpaperColors.HINT_SUPPORTS_DARK_THEME != 0) return false
+                return Color.luminance(colors.primaryColor.toArgb()) >= 0.5f
+            }
+            sampleWallpaperTop(manager)
+        } catch (t: Throwable) {
+            Log.w(TAG, "wallpaper contrast failed: ${t.message}")
+            false
+        }
+    }
+
+    private fun sampleWallpaperTop(manager: WallpaperManager): Boolean {
+        val drawable = manager.drawable ?: return false
+        val bitmap = if (drawable is android.graphics.drawable.BitmapDrawable && drawable.bitmap != null) {
+            drawable.bitmap
+        } else {
+            val width = drawable.intrinsicWidth.coerceAtLeast(1)
+            val height = drawable.intrinsicHeight.coerceAtLeast(1)
+            val raster = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(raster)
+            drawable.setBounds(0, 0, width, height)
+            drawable.draw(canvas)
+            raster
+        }
+        if (bitmap.width <= 0 || bitmap.height <= 0) return false
+        val y = (bitmap.height * 0.02f).toInt().coerceIn(0, bitmap.height - 1)
+        val step = (bitmap.width / 12).coerceAtLeast(1)
+        var sum = 0.0
+        var count = 0
+        var x = 0
+        while (x < bitmap.width) {
+            sum += Color.luminance(bitmap.getPixel(x, y))
+            count++
+            x += step
+        }
+        return count > 0 && sum / count >= 0.5
+    }
+
+    private fun applyLightBackdrop(lightBackdrop: Boolean) {
+        val ctx = context ?: return
+        val scrim = ctx.getColor(if (lightBackdrop) R.color.topbar_scrim_dark else R.color.topbar_scrim_light)
+        val glyph = ctx.getColor(if (lightBackdrop) R.color.topbar_icon_on_dark else R.color.topbar_icon_on_light)
+        val divider = ctx.getColor(if (lightBackdrop) R.color.topbar_divider_on_dark else R.color.topbar_divider_on_light)
+        if (topbarScrim == null) topbarScrim = findViewById(R.id.topbar_scrim)
+        if (dateBtn == null) dateBtn = findViewById(R.id.date_btn)
+        if (topbarDivider == null) topbarDivider = findViewById(R.id.topbar_divider)
+        topbarScrim?.setBackgroundColor(scrim)
+        dateBtn?.setTextColor(glyph)
+        topbarDivider?.setBackgroundColor(divider)
+
+        lightGlyphs = lightBackdrop
+        iconColor = glyph
+        // 搜索、控制、电源是在第一次反色之后才登记的，每次都要按当前明暗重画。
+        reapplyStatusIcons()
+    }
+
+    private fun rememberStaticIcons() {
+        searchBtn?.setStatusIcon(R.drawable.icon_search)
+        controlBtn?.setStatusIcon(R.drawable.icon_control)
+        powerBtn?.setStatusIcon(R.drawable.icon_power)
+        displayStatusBtn?.setStatusIcon(R.drawable.ic_external_display)
+        notificationBtn?.let { if (!statusIconRes.containsKey(it)) it.setStatusIcon(R.drawable.icon_notification_red) }
+        volumeBtn?.let { if (!statusIconRes.containsKey(it)) it.setStatusIcon(R.drawable.icon_volume_top_max) }
+        wifiBtn?.let { if (!statusIconRes.containsKey(it)) it.setStatusIcon(R.drawable.icon_wifi_un) }
+    }
+
+    private fun ImageView.setStatusIcon(resId: Int) {
+        statusIconRes[this] = resId
+        imageTintList = null
+        colorFilter = null
+        if (lightGlyphs) {
+            setImageDrawable(TopBarContrastIcons.recolorDarkGlyphs(context, resId, iconColor))
+        } else if (isVolumeTopIcon(resId)) {
+            // 音量原图是灰色，深色背景下也要涂成和旁边图标一样的近黑。
+            setImageDrawable(TopBarContrastIcons.recolorDarkGlyphs(context, resId, VOLUME_GLYPH_ON_DARK))
+        } else {
+            setImageResource(resId)
+        }
+    }
+
+    private fun isVolumeTopIcon(resId: Int): Boolean {
+        return resId == R.drawable.icon_volume_top_mute ||
+            resId == R.drawable.icon_volume_top_min ||
+            resId == R.drawable.icon_volume_top_middle ||
+            resId == R.drawable.icon_volume_top_max
+    }
+
+    private fun reapplyStatusIcons() {
+        statusIconRes.forEach { (view, resId) ->
+            view.setStatusIcon(resId)
+        }
+    }
+
+    private fun clickOvalRes(): Int {
+        return if (lightGlyphs) R.drawable.top_oval_click_ondark else R.drawable.top_oval_click
+    }
+
+    private fun hoverOvalRes(): Int {
+        return if (lightGlyphs) R.drawable.top_oval_hover_ondark else R.drawable.top_oval_hover
+    }
+
+    private fun clickOval(): Drawable? {
+        return context?.getDrawable(clickOvalRes())
     }
 }
