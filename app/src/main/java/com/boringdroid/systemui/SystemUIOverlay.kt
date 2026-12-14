@@ -511,7 +511,7 @@ class SystemUIOverlay : OverlayPlugin, SystemStateListener, TopBarNotificationWi
             var dnsinfo: String? = null
             val ethernetManager = context.getSystemService(EthernetManager::class.java)
             if (ethernetManager == null) {
-                Log.w(TAG, "readDns: EthernetManager is unavailable")
+                Log.w(TAG, "fde_bella readDns: EthernetManager is unavailable")
             }else{
                 val ifaces = ethernetManager.getInterfaceList()
                 if (ifaces.isEmpty()) {
@@ -522,14 +522,14 @@ class SystemUIOverlay : OverlayPlugin, SystemStateListener, TopBarNotificationWi
                         if (dns != null && dns.isNotEmpty()) {
                             dnsinfo = dns.joinToString(",")
                         }
-                        Log.d(TAG, "readDns: interfaceName=$iface, dnsinfo=${dnsinfo}")
+                        Log.d(TAG, "fde_bella readDns: interfaceName=$iface, dnsinfo=${dnsinfo}")
                     }
                 }
             }
 
             withContext(Dispatchers.Main) {
                 dnsInfo.value = dnsinfo ;
-                if(!netState.isNotEmpty()){
+                if(netState.isNotEmpty()){
                     topBarLayout?.netStatusLister(NETCONNECTED,dnsinfo.orEmpty())
                 }
             }
@@ -542,7 +542,7 @@ class SystemUIOverlay : OverlayPlugin, SystemStateListener, TopBarNotificationWi
                 val netState: String = Settings.System.getString(
                     systemUIContext?.getContentResolver(),
                     "NetState")
-                Log.d(TAG, "onChange NetState : $netState , dnsInfo.value "+dnsInfo.value) 
+                Log.d(TAG, "onChange fde_bella NetState : $netState , dnsInfo.value "+dnsInfo.value) 
 
                 if(netState == NETCONNECTED || netState == NET_RESTRICTED_CONNECTED){
                     getDnsServers(systemUIContext!!, netState)

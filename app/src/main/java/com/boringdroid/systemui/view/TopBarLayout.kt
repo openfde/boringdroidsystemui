@@ -477,7 +477,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
 
     fun netStatusLister(netState : String , dnsInfo:String){
         try {
-            Log.d(TAG, "onChange() called with netState = $netState")
+            Log.d(TAG, "onChange() fde_bella called with netState = $netState")
             wifiConnected = netState == NETCONNECTED || netState == NET_RESTRICTED_CONNECTED
             wifiBtn?.setStatusIcon(
                 when {
