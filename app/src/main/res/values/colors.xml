@@ -103,5 +103,13 @@
     <color name="external_display_connected_tint">#FF1D1D1F</color>
     <color name="external_display_enabled_tint">#FF0A84FF</color>
 
+    <!-- 和原来的 #30FFFFFF 一样，只铺一层淡色，模糊仍从 root_blur 透出来。 -->
+    <color name="topbar_scrim_light">#33FFFFFF</color>
+    <color name="topbar_scrim_dark">#33000000</color>
+    <color name="topbar_icon_on_light">#991D1D1F</color>
+    <color name="topbar_icon_on_dark">#B3FFFFFF</color>
+    <color name="topbar_divider_on_light">#1A000000</color>
+    <color name="topbar_divider_on_dark">#33FFFFFF</color>
+
 
 </resources>
