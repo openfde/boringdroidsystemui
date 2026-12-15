@@ -1,9 +1,13 @@
 package com.boringdroid.systemui.view
 
+import android.app.ActivityOptions
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.util.Log
+import android.view.Display
 import android.view.View
 import android.widget.RelativeLayout
 import android.widget.TextView
@@ -84,15 +88,67 @@ class TopBarNotificationWindow(
         }
     }
 
+    private fun sendPendingIntent(pendingIntent: PendingIntent): Boolean {
+        return try {
+            val options = ActivityOptions.makeBasic()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                options.setPendingIntentBackgroundActivityStartMode(
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                )
+            }
+            val displayId = getContext().display?.displayId
+            if (displayId != null && displayId != Display.INVALID_DISPLAY) {
+                options.launchDisplayId = displayId
+            }
+            val sendContext = systemUIContext ?: GlobalSystemUIContext.getContext() ?: getContext()
+            pendingIntent.send(
+                sendContext,
+                0,
+                null,
+                null,
+                null,
+                null,
+                options.toBundle()
+            )
+            true
+        } catch (e: PendingIntent.CanceledException) {
+            Log.w(TAG, "PendingIntent was canceled", e)
+            false
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to send PendingIntent", e)
+            false
+        }
+    }
+
+    private fun cancelDesktopNotification(sbn: DesktopNotification) {
+        // 按 key 交给 NotificationListenerService 取消，nm.cancel(id) 只能取消本包持有的通知
+        val key = sbn.key
+        if (!key.isNullOrEmpty()) {
+            getContext().sendBroadcast(Intent(NOTIFI_CANCEL_ACTION).putExtra(NOTIFICATION_SBN_KEY, key))
+        } else {
+            nm?.cancel(sbn.id)
+        }
+    }
+
     override fun onItemClick(sbn: DesktopNotification, item: View?) {
         Log.d(TAG, "onItemClick() called with: sbn = $sbn, contentIntent = ${sbn.contentIntent}")
-        if (sbn.contentIntent != null) {
+        val contentIntent = sbn.contentIntent
+        if (contentIntent != null) {
+            // 在 SystemUI 进程中直接发送 PendingIntent 并显式允许 BAL，避免转交 NotificationService 后被后台启动策略拦截
+            val sent = sendPendingIntent(contentIntent)
             dismiss()
-            val intent = Intent(NOTIFI_CLICK_ACTION)
-            intent.putExtra(NOTIFICATION_ID, sbn.id)
-            getContext().sendBroadcast(intent)
-            if (sbn.isClearable) {
-                nm?.cancel(sbn.id)
+            if (sent) {
+                if (sbn.isClearable) {
+                    cancelDesktopNotification(sbn)
+                }
+            } else {
+                val intent = Intent(NOTIFI_CLICK_ACTION)
+                intent.putExtra(NOTIFICATION_ID, sbn.id)
+                intent.putExtra(NOTIFICATION_SBN_KEY, sbn.key)
+                getContext().sendBroadcast(intent)
+                if (sbn.isClearable) {
+                    nm?.cancel(sbn.id)
+                }
             }
         } else if(sbn.id == NOTIFI_CHANAL_ID){
 
@@ -107,9 +163,9 @@ class TopBarNotificationWindow(
         Log.d(TAG, "onItemClick() called with: sbn = $sbn, contentIntent = ${sbn.contentIntent} $action")
         if (sbn.contentIntent != null) {
             dismiss()
-            val intent = Intent(NOTIFI_CLICK_ACTION)
-            intent.putExtra(NOTIFICATION_ID, sbn.id)
-            getContext().sendBroadcast(intent)
+            if (sbn.isClearable) {
+                cancelDesktopNotification(sbn)
+            }
         } else if(sbn.id == NOTIFI_CHANAL_ID){
             if(action.equals(getContext().resources.getString(R.string.update_now))){
                 val intent = Intent(ACTION_UPDATE_NOW)
@@ -133,13 +189,7 @@ class TopBarNotificationWindow(
 
     override fun onItemCancelClick(sbn: DesktopNotification, item: View?) {
         dismiss()
-        // 按 key 交给 NotificationListenerService 取消，nm.cancel(id) 只能取消本包持有的通知
-        val key = sbn.key
-        if (!key.isNullOrEmpty()) {
-            getContext().sendBroadcast(Intent(NOTIFI_CANCEL_ACTION).putExtra(NOTIFICATION_SBN_KEY, key))
-        } else {
-            nm?.cancel(sbn.id)
-        }
+        cancelDesktopNotification(sbn)
     }
 
 

@@ -1,10 +1,13 @@
 package com.boringdroid.systemui.adapter
 
+import android.app.ActivityOptions
 import android.app.PendingIntent.CanceledException
 import android.content.Context
 import android.graphics.Typeface
+import android.os.Build
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import android.view.Display
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -71,22 +74,42 @@ class SlideNotificationAdapter(
                 itemClickListener?.onItemCancelClick(sbn, holder.closeIv)
             }
         }
-        // 只有可清除的通知才展示关闭按钮，常驻/前台服务通知无法通过监听器清除
+        // 只有可清除的通知才展示关闭按钮，且仅在鼠标悬停选中时显示
         val clearable = sbn?.isClearable == true
         holder.closeIv.tag = clearable
-        holder.closeIv.visibility = if (clearable) View.VISIBLE else View.GONE
+        if (holder.root.isHovered || holder.closeIv.isHovered) {
+            hoverEnter(holder.root)
+        } else {
+            hoverExit(holder.root)
+        }
         holder.root.setOnGenericMotionListener { view, event ->
             when (event.action) {
+                MotionEvent.ACTION_HOVER_ENTER,
+                MotionEvent.ACTION_HOVER_MOVE -> {
+                    hoverEnter(view)
+                }
                 MotionEvent.ACTION_HOVER_EXIT -> {
-                    if (isTouchInsideView(event, holder.closeIv)) {
-//                        hoverEnter(view)
-                    } else {
+                    if (!isTouchInsideView(event, holder.closeIv)) {
                         hoverExit(view)
                     }
                 }
-                else ->{
-                    hoverEnter(view)
-
+            }
+            false
+        }
+        holder.closeIv.setOnHoverListener { v, event ->
+            when (event.action) {
+                MotionEvent.ACTION_HOVER_ENTER,
+                MotionEvent.ACTION_HOVER_MOVE -> {
+                    hoverEnter(holder.root)
+                }
+                MotionEvent.ACTION_HOVER_EXIT -> {
+                    val rootX = event.x + v.left
+                    val rootY = event.y + v.top
+                    val insideRoot = rootX >= 0f && rootX < holder.root.width &&
+                        rootY >= 0f && rootY < holder.root.height
+                    if (!insideRoot) {
+                        hoverExit(holder.root)
+                    }
                 }
             }
             false
@@ -140,7 +163,19 @@ class SlideNotificationAdapter(
                 actionTv.setTypeface(Typeface.DEFAULT_BOLD); // 使用系统默认加粗字体
                 actionTv.setOnClickListener {
                     try {
-                        action.actionIntent.send()
+                        val options = ActivityOptions.makeBasic()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                            options.setPendingIntentBackgroundActivityStartMode(
+                                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                            )
+                        }
+                        val displayId = context.display?.displayId
+                        if (displayId != null && displayId != Display.INVALID_DISPLAY) {
+                            options.launchDisplayId = displayId
+                        }
+                        action.actionIntent.send(
+                            context, 0, null, null, null, null, options.toBundle()
+                        )
 //                        itemClickListener?.onItemClick(sbn, holder.root)
                         itemClickListener?.onItemClick(sbn, holder.root, action.title.toString())
                     } catch (_: CanceledException) {
@@ -159,10 +194,10 @@ class SlideNotificationAdapter(
     }
 
     private fun isTouchInsideView(event: MotionEvent, view: View): Boolean {
+        if (view.visibility != View.VISIBLE) return false
         val x = event.x
         val y = event.y
-        // seams event hover not work in background drawable state hover, must in  onGenericMotion and it should conflict with view include itself when child is a buttom
-        return x >= 320 && x <= 360  && y >= 0 && y <= 36
+        return x >= view.left && x <= view.right && y >= view.top && y <= view.bottom
     }
 
     val hoverListener = View.OnHoverListener { v, event ->
@@ -199,9 +234,10 @@ class SlideNotificationAdapter(
         v?.setBackgroundResource(R.drawable.round_rect_10dp_fa)
         val close = v?.findViewById<ImageView>(R.id.iv_close)
         val elapsed = v?.findViewById<View>(R.id.tv_elapsed)
-        // 不可清除的通知即使 hover 也不展示关闭按钮
-        close?.visibility = if (close.tag == true) View.VISIBLE else View.GONE
-        elapsed?.visibility = View.GONE
+        // 不可清除的通知即使 hover 也不展示关闭按钮，并保留时间显示
+        val clearable = close?.tag == true
+        close?.visibility = if (clearable) View.VISIBLE else View.GONE
+        elapsed?.visibility = if (clearable) View.GONE else View.VISIBLE
     }
 
     interface OnNotificationClickListener {
