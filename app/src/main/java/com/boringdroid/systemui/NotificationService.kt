@@ -3,6 +3,7 @@
  */
 package com.boringdroid.systemui
 
+import android.app.ActivityOptions
 import android.app.Notification
 import android.app.Notification.EXTRA_BIG_TEXT
 import android.app.Notification.EXTRA_INFO_TEXT
@@ -14,6 +15,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.service.notification.NotificationListenerService
@@ -195,11 +197,30 @@ class NotificationService : NotificationListenerService(),
             if(intent.action.equals(NOTIFI_AQUIRE_ACTION)){
                 broadcastNotifications(NOTIFI_ACTION_UPDATE_COUNT)
             } else if(intent.action.equals(NOTIFI_CLICK_ACTION)){
+                val sbnKey = intent.getStringExtra(NOTIFICATION_SBN_KEY)
                 val id = intent.getIntExtra(NOTIFICATION_ID, -1)
-                if(id !=-1){
-                    val foundNotification = activeNotifications.find { it.id == id }
-                    foundNotification?.notification?.contentIntent?.send()
-                    if (foundNotification!!.isClearable) cancelNotification(foundNotification.key)
+                val foundNotification = when {
+                    !sbnKey.isNullOrEmpty() -> activeNotifications?.find { it.key == sbnKey }
+                    id != -1 -> activeNotifications?.find { it.id == id }
+                    else -> null
+                }
+                if (foundNotification != null) {
+                    try {
+                        val options = ActivityOptions.makeBasic()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                            options.setPendingIntentBackgroundActivityStartMode(
+                                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                            )
+                        }
+                        foundNotification.notification?.contentIntent?.send(
+                            context, 0, null, null, null, null, options.toBundle()
+                        )
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to send contentIntent for ${foundNotification.key}", e)
+                    }
+                    if (foundNotification.isClearable) {
+                        cancelNotification(foundNotification.key)
+                    }
                 }
             } else if(intent.action.equals(NOTIFI_CANCEL_ALL_ACTION)){
                 cancelAllNotifications()
