@@ -187,6 +187,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
     }
     private var volumeWindow:TopBarVolumeWindow? = null
     private val x11TrayImageViesList: MutableList<ImageView> = ArrayList()
+    private var waylandTrayClient: WaylandTrayClient? = null
     private val externalDisplayPollRunnable = object : Runnable {
         override fun run() {
             refreshExternalDisplayStatus()
@@ -261,6 +262,14 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
         searchBtn = findViewById(R.id.search_btn)
         searchBtn?.tooltipText = context.resources.getString(R.string.top_search)
         systemTray = findViewById(R.id.system_tray)
+        systemTray?.let { trayContainer ->
+            waylandTrayClient?.stop()
+            waylandTrayClient = WaylandTrayClient(
+                systemUIContext ?: context, context, trayContainer, hoverListener
+            ).also {
+                it.start()
+            }
+        }
         btnList = mutableListOf(displayStatusBtn, imeBtn, wifiBtn, volumeBtn, batteryBtn, controlBtn, powerBtn, searchBtn, notificationBtn)
 
         // 自动化 / 无障碍语义：二态用 checked，数值状态用 stateDescription
@@ -396,6 +405,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
                 lp.height = iconSize
                 displayStatusContainer?.layoutParams = lp
             }
+            waylandTrayClient?.refreshIconSizes()
             displayStatusDot?.layoutParams?.let { lp ->
                 val dotSize = (7 * density).toInt()
                 lp.width = dotSize
@@ -548,6 +558,8 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
     }
 
     public fun unregisterNotification() {
+        waylandTrayClient?.stop()
+        waylandTrayClient = null
         removeCallbacks(externalDisplayPollRunnable)
         ExternalDisplayHelper.removeListener(this)
         try {
