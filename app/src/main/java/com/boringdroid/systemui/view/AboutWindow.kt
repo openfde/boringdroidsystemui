@@ -116,7 +116,7 @@ class AboutWindow(
         installLl = contentView?.findViewById(R.id.install_ll)
         installPatchTv = contentView?.findViewById(R.id.install_path)
         val openfde = getContext().resources.getString(R.string.openfde_version)
-        version = Utils.getProperty("ro.openfde.version", "2.0.1")
+        version = Utils.getProperty("ro.vendor.system.version", "2.0.1")
         versionTv?.text = "$openfde $version"
         val androidv = getContext().resources.getString(R.string.android_version)
         val majorVersion = Utils.getMajorVersion()

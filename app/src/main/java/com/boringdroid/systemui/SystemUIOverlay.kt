@@ -16,6 +16,7 @@ import android.database.ContentObserver
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -68,7 +69,6 @@ import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.launch
-import android.net.EthernetManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.lifecycle.MutableLiveData
@@ -334,7 +334,7 @@ class SystemUIOverlay : OverlayPlugin, SystemStateListener, TopBarNotificationWi
         topBarLayout?.initState()
         topBarLayout?.notificationListener = this
         topBarLayout?.systemUIContext = systemUIContext
-        if(Utils.getProperty("fde.systemui.blurlevel", 0) == 0){
+        if(Utils.getProperty("vendor.sys.blur_level", 0) == 0){
             Utils.setBackgroundBlurRadius(topBarLayout?.findViewById(R.id.root_blur), 100, 0f)
         }
         topBarLayout?.controlWindow?.statusBar = status
@@ -509,22 +509,23 @@ class SystemUIOverlay : OverlayPlugin, SystemStateListener, TopBarNotificationWi
     fun getDnsServers(context: Context,netState: String ) {
          GlobalScope.launch(Dispatchers.IO) {
             var dnsinfo: String? = null
-            val ethernetManager = context.getSystemService(EthernetManager::class.java)
-            if (ethernetManager == null) {
-                Log.w(TAG, "fde_bella readDns: EthernetManager is unavailable")
+            val cm = context.getSystemService(ConnectivityManager::class.java)
+            if (cm == null) {
+                Log.w(TAG, "fde_bella readDns: ConnectivityManager is unavailable")
             }else{
-                val ifaces = ethernetManager.getInterfaceList()
-                if (ifaces.isEmpty()) {
-                    Log.w(TAG, "readDns: no ethernet interface available")
-                }else{
-                    for (iface in ifaces) {
-                        val dns = ethernetManager.getDnsServers(iface)
-                        if (dns != null && dns.isNotEmpty()) {
-                            dnsinfo = dns.joinToString(",")
-                        }
-                        Log.d(TAG, "fde_bella readDns: interfaceName=$iface, dnsinfo=${dnsinfo}")
+                val dnsSet = LinkedHashSet<String>()
+                for (network in cm.allNetworks) {
+                    val caps = cm.getNetworkCapabilities(network) ?: continue
+                    if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) continue
+                    val lp = cm.getLinkProperties(network) ?: continue
+                    for (addr in lp.dnsServers) {
+                        dnsSet.add(addr.hostAddress ?: addr.toString())
                     }
                 }
+                if (dnsSet.isNotEmpty()) {
+                    dnsinfo = dnsSet.joinToString(",")
+                }
+                Log.d(TAG, "fde_bella readDns: dnsinfo=${dnsinfo}")
             }
 
             withContext(Dispatchers.Main) {

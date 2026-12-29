@@ -80,8 +80,8 @@ public class ScreenSizeUtils {
 
         // 以真实显示尺寸为准：getRealMetrics 能反映运行时的分辨率变化（含 wm size override、
         // FDE 分辨率切换）；openfde.display_* 属性只在拿不到真实尺寸时兜底。
-        Integer propertyWidth = Utils.getProperty("openfde.display_width", 0);
-        Integer propertyHeight = Utils.getProperty("openfde.display_height", 0);
+        Integer propertyWidth = Utils.getProperty("vendor.sys.display_width", 0);
+        Integer propertyHeight = Utils.getProperty("vendor.sys.display_height", 0);
         if (realWidthPx > 0 && realHeightPx > 0) {
             screenWidth = realWidthPx;
             screenHeight = realHeightPx;
