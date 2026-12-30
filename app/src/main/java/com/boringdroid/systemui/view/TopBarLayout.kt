@@ -791,6 +791,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
         if(notifications?.size == 0){
             return
         }
+        notificationWindow?.let { if (it.isShowing()) it.dismiss() }
         notificationBtn?.background  = clickOval()
         notificationsWindow?.showPopupWindow()
         context.sendBroadcast(Intent(NOTIFI_AQUIRE_ACTION))
@@ -882,6 +883,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
                 return
             }
         }
+        notificationWindow?.let { if (it.isShowing()) it.dismiss() }
         if(v == powerBtn){
             powerBtnClick()
         } else if( v == controlBtn){
@@ -939,9 +941,10 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
     }
 
     override fun postNotification(sbn: DesktopNotification?) {
-//        if (sbn?.contentView == null) {
+        if (sbn == null) return
+        // 通知面板已经展开时，新通知直接更新面板列表，不再弹横幅遮挡
+        if (notificationsWindow?.isShowing() == true) return
         notificationWindow?.postNotificaton(sbn)
-//        }
     }
 
 
@@ -954,6 +957,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
                 SINGLE_NOTIFICATION_WINDOW_PADDING,
                 SINGLE_NOTIFICATION_WINDOW_PADDING
             ).build(AbsTopPopWindow.WindowType.SingleNotification) as SingleNotificationWindow
+        notificationWindow?.systemUIContext = systemUIContext
     }
 
     override fun showVolumeWindow() {
