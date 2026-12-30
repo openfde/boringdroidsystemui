@@ -98,8 +98,9 @@ open class AbsTopPopWindow(
         if (mContentView == null || mContentView?.isAttachedToWindow == false) {
             windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             mContentView = LayoutInflater.from(context).inflate(layoutResId, null)
-            mContentView?.isFocusable = true
-            mContentView?.isFocusableInTouchMode = true
+            val focusable = isWindowFocusable()
+            mContentView?.isFocusable = focusable
+            mContentView?.isFocusableInTouchMode = focusable
             mContentView?.isClickable = true
             mContentView?.elevation = elevation.toFloat()
             mContentView?.outlineProvider = provider
@@ -159,14 +160,21 @@ open class AbsTopPopWindow(
         dismissListener?.onWindowDismiss()
     }
 
+    /** 是否抢占输入焦点；通知横幅这类自动弹出的窗口应返回 false，避免打断当前应用输入。 */
+    protected open fun isWindowFocusable(): Boolean = true
+
     private fun generateLayoutParams(context: Context, windowManager: WindowManager): WindowManager.LayoutParams {
+        var flags = WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        if (!isWindowFocusable()) {
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        }
         return WindowManager.LayoutParams(
             width,
             height,
             typeParam,
-            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            flags,
             PixelFormat.RGBA_8888
         ).apply {
             this.gravity = winGravity

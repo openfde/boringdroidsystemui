@@ -148,6 +148,7 @@
     <string name="top_message">Message</string>
     <string name="top_control">Control</string>
     <string name="top_search">Search</string>
+    <string name="top_assistant">FDE Assistant</string>
     <string name="top_battery">Battery</string>
     <string name="top_volume">Volume</string>
     <string name="top_wifi">Wifi</string>

@@ -85,7 +85,7 @@
                     android:layout_width="@dimen/topbar_icon_size"
                     android:layout_height="@dimen/topbar_icon_size"
                     android:padding="@dimen/topbar_icon_padding"
-                    android:src="@drawable/input_delete"
+                    android:src="@drawable/icon_ime"
                     android:contentDescription="@string/top_ime"
                     android:layout_toLeftOf="@id/wifi_btn"
                     />
@@ -115,6 +115,14 @@
                     android:padding="@dimen/topbar_icon_padding"
                     android:src="@drawable/icon_battery_chargeing_100"
                     android:contentDescription="@string/top_battery"
+                    />
+                <ImageView
+                    android:id="@+id/assistant_btn"
+                    android:layout_width="@dimen/topbar_icon_size"
+                    android:layout_height="@dimen/topbar_icon_size"
+                    android:padding="@dimen/topbar_icon_padding"
+                    android:src="@drawable/icon_assistant"
+                    android:contentDescription="@string/top_assistant"
                     />
                 <ImageView
                     android:id="@+id/search_btn"

@@ -27,7 +27,7 @@ class SystemDataHolder private constructor(val context: Context) {
     }
 
     fun initSystemData(){
-        ro_openfde_version = Utils.getProperty("ro.openfde.version", "2.0.1")
+        ro_openfde_version = Utils.getProperty("ro.vendor.system.version", "2.0.1")
     }
 
 }

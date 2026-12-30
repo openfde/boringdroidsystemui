@@ -157,9 +157,16 @@ class NotificationService : NotificationListenerService(),
 //        if (sbn.id == NOTIFICATION_RECORDING_ID || sbn.id == NOTIFICATION_PROCESSING_ID || sbn.id == NOTIFICATION_VIEW_ID) {
             sendBroadcast( Intent(SERVICE_ACTION).putExtra("type", TYEP_SCREEN_NOTIFY)
                 .putExtra("id", sbn.id).putExtra("groupkey", sbn.groupKey))
-        }  else {
-            broadcastNotification(NOTIFI_ACTION_POST,sbn)
+        } else if (shouldPopup(sbn)) {
+            broadcastNotification(NOTIFI_ACTION_POST, sbn)
         }
+    }
+
+    private fun shouldPopup(sbn: StatusBarNotification): Boolean {
+        val notification = sbn.notification ?: return false
+        // 分组摘要和前台服务（音乐播放、下载、FDE 助手常驻等）不是新的用户消息，不弹横幅
+        val ignoredFlags = Notification.FLAG_GROUP_SUMMARY or Notification.FLAG_FOREGROUND_SERVICE
+        return (notification.flags and ignoredFlags) == 0
     }
 
     private fun updateNotificationCount() {

@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Context.RECEIVER_EXPORTED
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.Drawable
@@ -30,6 +31,7 @@ import android.util.DisplayMetrics
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.Display
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.MotionEvent.BUTTON_PRIMARY
@@ -108,8 +110,12 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
         private const val CLOCK_AUTO_SIZE_MIN_SP = 10
         private const val CLOCK_AUTO_SIZE_MAX_SP = 16
         private const val CLOCK_AUTO_SIZE_STEP_SP = 1
-        /** 和搜索、Wi-Fi 原图一样的近黑，用来盖掉音量图自带的 #545454。 */
-        private const val VOLUME_GLYPH_ON_DARK = 0xFF1A1A1A.toInt()
+        private const val ASSISTANT_PACKAGE = "com.fde.assistant"
+        private const val ASSISTANT_SERVICE = "com.fde.assistant.service.AssistantService"
+        private const val ACTION_ASSISTANT_TOGGLE = "com.fde.assistant.action.TOGGLE_PANEL"
+        private const val ACTION_ASSISTANT_STATE = "com.fde.assistant.action.STATE"
+        private const val EXTRA_ASSISTANT_STATE = "state"
+        private const val EXTRA_ASSISTANT_DISPLAY_ID = "display_id"
     }
 
     var aboutWindow: AboutWindow ?= null
@@ -136,6 +142,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
     private var displayStatusDot: View? = null
     private var lastExternalDisplayStatus: ExternalDisplayStatus? = null
     private var searchBtn: ImageView? = null
+    private var assistantBtn: ImageView? = null
     private var homeBtn: LinearLayout? = null
     private var powerBtn: ImageView? = null
     private var desktopBtn: LinearLayout? = null
@@ -149,9 +156,9 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
     private var darkReceiverRegistered = false
     /** 还没收到 DarkIconDispatcher 时为 null，先用壁纸明暗。 */
     private var trackedDarkIntensity: Float? = null
-    /** 顶栏是深色蒙层时，单色图标改成浅色；电池绿、通知红点保留。 */
+    /** 顶栏是深色蒙层时，单色图标改成浅色；通知红点保留。 */
     private var lightGlyphs = false
-    private var iconColor = 0
+    private var iconColor = 0xFF3F4650.toInt()
     private val statusIconRes = HashMap<ImageView, Int>()
     private var wallpaperListener: WallpaperManager.OnColorsChangedListener? = null
     private val darkReceiver = object : DarkIconDispatcher.DarkReceiver {
@@ -260,8 +267,11 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
         desktopBtn?.setOnClickListener(this)
         searchBtn = findViewById(R.id.search_btn)
         searchBtn?.tooltipText = context.resources.getString(R.string.top_search)
+        assistantBtn = findViewById(R.id.assistant_btn)
+        assistantBtn?.tooltipText = context.resources.getString(R.string.top_assistant)
+        assistantBtn?.bindA11yState(stateProvider = { assistantStateLabel })
         systemTray = findViewById(R.id.system_tray)
-        btnList = mutableListOf(displayStatusBtn, imeBtn, wifiBtn, volumeBtn, batteryBtn, controlBtn, powerBtn, searchBtn, notificationBtn)
+        btnList = mutableListOf(displayStatusBtn, imeBtn, wifiBtn, volumeBtn, batteryBtn, assistantBtn, controlBtn, powerBtn, searchBtn, notificationBtn)
 
         // 自动化 / 无障碍语义：二态用 checked，数值状态用 stateDescription
         wifiBtn?.bindA11yState(checkable = true, checkedProvider = { wifiConnected })
@@ -272,6 +282,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
 
         registerNotification()
         registInputMethodChange()
+        registerAssistantStateReceiver()
         makePowerWindow(powerBtn)
         makeControlWindow(controlBtn)
         makeDisplayWindow()
@@ -607,7 +618,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
 //            Log.d(TAG, "getInputMethods: ${it.packageName}")
             if (currentInputMethod == it.id) {
                 imeBtn?.visibility = VISIBLE
-                imeBtn?.setImageDrawable(it.loadIcon(context!!.packageManager))
+                imeBtn?.setStatusIcon(R.drawable.icon_ime)
                 currentImeLabel = it.loadLabel(context!!.packageManager).toString()
             }
         }
@@ -780,6 +791,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
         if(notifications?.size == 0){
             return
         }
+        notificationWindow?.let { if (it.isShowing()) it.dismiss() }
         notificationBtn?.background  = clickOval()
         notificationsWindow?.showPopupWindow()
         context.sendBroadcast(Intent(NOTIFI_AQUIRE_ACTION))
@@ -811,6 +823,53 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
 //        }
     }
 
+    private var assistantState: String = "idle"
+    private var assistantStateLabel: String = "空闲"
+
+    private val assistantStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val state = intent?.getStringExtra(EXTRA_ASSISTANT_STATE) ?: "idle"
+            assistantState = state
+            assistantStateLabel = when (state) {
+                "running" -> "运行中"
+                "waiting" -> "等待确认"
+                else -> "空闲"
+            }
+            assistantBtn?.contentDescription = "FDE 助手（$assistantStateLabel）"
+        }
+    }
+
+    private fun registerAssistantStateReceiver() {
+        runCatching {
+            context.registerReceiver(
+                assistantStateReceiver,
+                IntentFilter(ACTION_ASSISTANT_STATE),
+                RECEIVER_EXPORTED,
+            )
+        }.onFailure { Log.w(TAG, "register assistant receiver failed", it) }
+    }
+
+    private fun assistantBtnClick() {
+        // 面板要开在本顶栏所在的屏幕：把 displayId 带给助手服务（取不到时按主屏处理）
+        val displayId = try {
+            context.display?.displayId ?: Display.DEFAULT_DISPLAY
+        } catch (t: Throwable) {
+            Display.DEFAULT_DISPLAY
+        }
+        val intent = Intent().apply {
+            setClassName(ASSISTANT_PACKAGE, ASSISTANT_SERVICE)
+            action = ACTION_ASSISTANT_TOGGLE
+            putExtra(EXTRA_ASSISTANT_DISPLAY_ID, displayId)
+        }
+        try {
+            context.startForegroundService(intent)
+        } catch (t: Throwable) {
+            Log.w(TAG, "start FdeAssistant service failed", t)
+            runCatching { context.startService(intent) }
+                .onFailure { Log.w(TAG, "startService FdeAssistant failed", it) }
+        }
+    }
+
     private fun volumeBtnClick() {
         volumeWindow?.showPopupWindow()
 //        Utils.setBackgroundBlurRadius(volumeWindow?.getContentView()?.findViewById(R.id.root_blur), CONTROL_WINDOW_SHADOW, CONTROL_WINDOW_RADIUS)
@@ -824,6 +883,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
                 return
             }
         }
+        notificationWindow?.let { if (it.isShowing()) it.dismiss() }
         if(v == powerBtn){
             powerBtnClick()
         } else if( v == controlBtn){
@@ -836,6 +896,8 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
             imeBtnClick()
         } else if( v == searchBtn){
             searchBtnClick()
+        } else if (v == assistantBtn) {
+            assistantBtnClick()
         } else if( v == volumeBtn){
             volumeBtnClick()
         } else if( v == desktopBtn){
@@ -879,9 +941,10 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
     }
 
     override fun postNotification(sbn: DesktopNotification?) {
-//        if (sbn?.contentView == null) {
+        if (sbn == null) return
+        // 通知面板已经展开时，新通知直接更新面板列表，不再弹横幅遮挡
+        if (notificationsWindow?.isShowing() == true) return
         notificationWindow?.postNotificaton(sbn)
-//        }
     }
 
 
@@ -894,6 +957,7 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
                 SINGLE_NOTIFICATION_WINDOW_PADDING,
                 SINGLE_NOTIFICATION_WINDOW_PADDING
             ).build(AbsTopPopWindow.WindowType.SingleNotification) as SingleNotificationWindow
+        notificationWindow?.systemUIContext = systemUIContext
     }
 
     override fun showVolumeWindow() {
@@ -1428,6 +1492,9 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
     }
 
     private fun rememberStaticIcons() {
+        imeBtn?.let { if (!statusIconRes.containsKey(it)) it.setStatusIcon(R.drawable.icon_ime) }
+        assistantBtn?.setStatusIcon(R.drawable.icon_assistant)
+        batteryBtn?.let { if (!statusIconRes.containsKey(it)) it.setStatusIcon(R.drawable.icon_battery_chargeing_100) }
         searchBtn?.setStatusIcon(R.drawable.icon_search)
         controlBtn?.setStatusIcon(R.drawable.icon_control)
         powerBtn?.setStatusIcon(R.drawable.icon_power)
@@ -1441,21 +1508,13 @@ class TopBarLayout(context: Context?, attrs: AttributeSet?) :
         statusIconRes[this] = resId
         imageTintList = null
         colorFilter = null
-        if (lightGlyphs) {
+        if (resId == R.drawable.icon_notification_red) {
+            // 铃铛笔画跟其他图标一起着色，只保留未读红点。
             setImageDrawable(TopBarContrastIcons.recolorDarkGlyphs(context, resId, iconColor))
-        } else if (isVolumeTopIcon(resId)) {
-            // 音量原图是灰色，深色背景下也要涂成和旁边图标一样的近黑。
-            setImageDrawable(TopBarContrastIcons.recolorDarkGlyphs(context, resId, VOLUME_GLYPH_ON_DARK))
         } else {
             setImageResource(resId)
+            imageTintList = ColorStateList.valueOf(iconColor)
         }
-    }
-
-    private fun isVolumeTopIcon(resId: Int): Boolean {
-        return resId == R.drawable.icon_volume_top_mute ||
-            resId == R.drawable.icon_volume_top_min ||
-            resId == R.drawable.icon_volume_top_middle ||
-            resId == R.drawable.icon_volume_top_max
     }
 
     private fun reapplyStatusIcons() {

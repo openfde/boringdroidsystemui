@@ -102,7 +102,7 @@ class AppOverviewWindow(
         dismissing = false
         super.showPopupWindow()
         Utils.notifyOverlayVisible(getContext(), true)
-        ImageUtils.set("fde.click_as_touch", "true")
+        ImageUtils.set("vendor.sys.click_as_touch", "true")
         initViews()
 //        runFadeAnimationWithTransition(true, null, null)
         appsVp?.doOnLayout {
@@ -195,7 +195,7 @@ class AppOverviewWindow(
         this.blurWallPaperRadius = radius
         wallpaperView = getContentView()?.findViewById<ImageView>(R.id.bg_iv)
 //        Log.d(TAG, "blurWallPaper() called with: radius = $radius  ${radius.toInt()}")
-        if(Utils.getProperty("fde.systemui.blurlevel", 0) == 0){
+        if(Utils.getProperty("vendor.sys.blur_level", 0) == 0){
             Utils.setBackgroundBlurRadius(getContentView(), radius.toInt())
             wallpaperView?.visibility = View.GONE
         } else {
@@ -322,7 +322,7 @@ class AppOverviewWindow(
 
     override fun dismiss() {
         destroy()
-        ImageUtils.set("fde.click_as_touch", "false")
+        ImageUtils.set("vendor.sys.click_as_touch", "false")
     }
 
     fun destroy(){
